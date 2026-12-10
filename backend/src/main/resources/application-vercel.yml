@@ -4,7 +4,7 @@ spring:
   data:
     jpa:
       repositories:
-        bootstrap-mode: default
+        bootstrap-mode: deferred
   datasource:
     hikari:
       maximum-pool-size: ${BARBERFLOW_DATABASE_MAX_POOL_SIZE:2}
