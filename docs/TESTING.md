@@ -193,3 +193,9 @@ bash scripts/test-restricted-runtime.sh
 ```
 
 O esquema é criado pela conta de migrações na base E2E vazia. Depois, o processo real da API usa um login separado, sem propriedade de tabelas, criação de objetos, BYPASSRLS ou privilégios administrativos. O papel de execução recebe apenas os quatro privilégios DML nas 13 tabelas necessárias. A asserção permanente `assert-runtime-privileges.sql` e os mesmos 29 percursos de navegador são executados com essa conta. O ambiente continua limitado a `127.0.0.1`, base `barberflow_e2e` em 5433 e contas `example.test`. A configuração normal de navegador mantém-se disponível; o perfil restrito reutiliza as suas asserções, sem skips, retries ou alterações de timeout.
+
+## Primeiro pedido durante o arranque
+
+`./mvnw -Dtest=ColdStartHealthIntegrationTests test`, na pasta `backend`, reproduz a janela entre a abertura da porta HTTP e a prontidão da aplicação, com PostgreSQL descartável e um latch controlado pelo teste. O primeiro GET de saúde tem de ficar pendente até concluir o arranque e depois responder 200/`UP`; o teste não repete esse pedido. Integra a bateria Java normal. `StartupTrafficFilterTest` também verifica que uma falha de arranque ou uma resposta de saúde realmente negativa continuam a produzir 503.
+
+No perfil Vercel, a espera termina no evento de prontidão do Spring. Uma espera de 30 segundos, uma interrupção ou uma falha de inicialização devolvem 503. Este limite não modifica o orçamento de seis segundos do teste de arranque da imagem nem os timeouts dos percursos de navegador. As falhas ficam nos relatórios Surefire e no artefacto `backend-test-reports` do CI.
