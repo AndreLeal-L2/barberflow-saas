@@ -85,6 +85,9 @@ jobs:
       - name: Build frontend
         run: pnpm build
 
+      - name: Verify backup archive integrity
+        run: node --test ../scripts/application-backup.test.cjs
+
   startup:
     name: Container startup regression
     runs-on: ubuntu-latest
@@ -176,3 +179,64 @@ jobs:
             frontend/playwright-report/
             frontend/test-results/
           retention-days: 7
+
+  restricted-runtime:
+    name: Restricted database runtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    needs: [backend, frontend]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 11.19.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Download tested backend
+        uses: actions/download-artifact@v4
+        with:
+          name: backend-e2e-application
+          path: backend/target
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Chromium
+        working-directory: frontend
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Build schema preparation container
+        run: docker build -f backend/Dockerfile.vercel -t compasso-startup-test backend
+
+      - name: Verify permissions and full account and booking journeys
+        run: bash scripts/test-restricted-runtime.sh
+
+      - name: Save restricted runtime failure evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: restricted-runtime-report
+          path: |
+            frontend/playwright-report/
+            frontend/test-results/
+          retention-days: 7
+
+      - name: Remove isolated database
+        if: always()
+        run: docker compose -f docker-compose.e2e.yml down

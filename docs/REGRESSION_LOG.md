@@ -470,3 +470,13 @@ Os mesmos testes passaram. A bateria local incluiu 71 testes Java, 127 Angular, 
 ## 2026-12-10 — Atualizações de segurança da imagem Ubuntu
 
 **RED antes da correção.** O teste permanente [Scan backend image](https://github.com/AndreLeal-L2/barberflow-saas/actions/runs/48675916314/job/149613766673), em `2cb691c337f3ec537161669db16ae7db0a0b8b43`, terminou com código 1 por três ocorrências HIGH da `CVE-2026-136270`: `libc-bin`, `libc6` e `locales` na versão `2.39-0ubuntu8.12`, com correção disponível em `2.39-0ubuntu8.13`. A imagem foi construída e analisada; não foi erro de preparação. O comando equivalente é `trivy image --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 <imagem-backend>`. O Dockerfile Ubuntu atualiza os pacotes da base antes de instalar curl, tal como a imagem Vercel já fazia com Alpine. O scanner e os seus critérios permanecem intactos.
+
+## 2026-12-11 — Separação das permissões do processo da aplicação
+
+**RED alojado, antes de alterar permissões ou credenciais.** O teste permanente `scripts/assert-runtime-privileges.sql` foi executado no SQL Editor do projeto BarberFlow depois de um GET público abrir uma ligação JDBC. A consulta inspeciona o utilizador das ligações da aplicação, em vez de testar apenas o login do operador. Falhou com `ERROR: P0001: Runtime role postgres has administrative privileges`, no `RAISE` do bloco de asserções. Não foi uma falha de ligação ou preparação. Foram confirmadas as 13 tabelas da aplicação e as 13 migrações.
+
+O comando para execução através de uma ligação administrativa autorizada é `psql -v ON_ERROR_STOP=1 -f scripts/assert-runtime-privileges.sql`; no alojamento, usou-se o mesmo bloco de asserções pelo SQL Editor autenticado, sem editar as tabelas. A aplicação alojada ainda necessita de uma credencial dedicada antes de esta pendência poder ser considerada corrigida.
+
+`scripts/test-restricted-runtime.sh` prepara exclusivamente o PostgreSQL descartável em 5433 e aplica `setup-runtime-role.sql`. Mantém a conta de migrações separada do novo login `compasso_runtime_test`, sem privilégios administrativos, e executa a mesma asserção e os percursos completos de navegador. As credenciais de produção não são reutilizadas e os dados de teste são sintéticos.
+
+**GREEN isolado:** `COMPASSO_BENCHMARK_IMAGE=compasso-startup-dec10 bash scripts/test-restricted-runtime.sh` passou a asserção de permissões e os 29 testes Chromium/móvel, sem alterar as expectativas existentes. O perfil `playwright.restricted.config.ts` muda somente o login da base local e desativa Flyway depois de o esquema ter sido preparado pela conta de migrações. Este resultado valida a configuração proposta; ainda não afirma que a credencial alojada foi substituída.
