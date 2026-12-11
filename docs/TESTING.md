@@ -148,3 +148,54 @@ O teste do container também cria uma conta sintética, valida login até dois s
 ## Tema inicial e preferência guardada
 
 `theme.service.spec.ts` verifica tema escuro sem preferência, armazenamento indisponível e valor inválido, preservando escolhas explícitas claras/escuras e a chave antiga. `theme-default.spec.ts` verifica primeira visita com preferência do sistema clara, HTML escuro antes do JavaScript e persistência da alternância entre páginas e recarregamentos. Integra a configuração visual e a bateria E2E completa; não escreve em contas nem dados de produção.
+
+## Carga contínua no ambiente descartável
+
+Com Node.js 24, Python 3, Docker e as dependências do frontend instaladas:
+
+```bash
+docker build -f backend/Dockerfile.vercel -t compasso-startup-test backend
+bash scripts/benchmark-e2e.sh > /tmp/compasso-benchmark.jsonl
+```
+
+O comando exige que não exista outra base E2E, inicia exclusivamente o Compose de testes em `127.0.0.1:5433`, cria uma API em `127.0.0.1:18080` e remove os recursos que criou ao terminar. A API usa a imagem de produção, com uma CPU, 2 GiB e envio de e-mail apenas para o log local. As exceções de cookies seguros aplicam-se apenas ao container local. `COMPASSO_BENCHMARK_IMAGE` permite selecionar uma imagem previamente construída; `COMPASSO_BENCHMARK_SECONDS` aceita 60–900 segundos, com 300 por defeito. O destino HTTP, a base e as credenciais E2E não são configuráveis pelo benchmark.
+
+São criados três negócios `example.test`, os serviços e horários, uma publicação e uma reserva pública por negócio. O histórico sintético contém 5 000 marcações por negócio, totalizando 15 003. Durante cinco minutos, cinco clientes autenticados consultam página, serviços, horários, agenda, histórico paginado e métricas; um cliente anónimo consulta vagas abaixo do limite de pedidos. As asserções verificam respostas HTTP, paginação, isolamento entre negócios e integridade das vagas. Asserções falhadas não são repetidas.
+
+A última linha JSON contém contagens, débito, p50/p95/p99 e falhas por rota. O aquecimento e a criação dos dados ficam fora das latências. Este diagnóstico mede a carga local descrita; não certifica capacidade ou latência do alojamento e não define um SLA. Os relatórios JSON devem ficar fora dos commits.
+
+## Cópia cifrada e verificação de restauro
+
+O formato de aplicação inclui as 13 tabelas de negócio/sessão e o histórico Flyway. O operador executa a consulta de leitura no SQL Editor do projeto correto e descarrega a única linha com **Export > Download CSV**:
+
+```bash
+node scripts/application-backup.cjs export-sql
+node --test scripts/application-backup.test.cjs
+node scripts/application-backup.cjs seal EXPORT.csv BACKUP.enc PRIVATE_KEY_FILE PROJECT_REF
+```
+
+A cópia usa uma única fotografia consistente da base. A ferramenta confirma os checksums das 13 migrações contra os ficheiros locais e inclui esses ficheiros no arquivo. Cifra o conteúdo com AES-256-GCM, nonce aleatório e autenticação do formato; uma alteração do cabeçalho, nonce, tag ou conteúdo é recusada. Cria o ficheiro de chave com 32 bytes aleatórios e permissões 600, sem o mostrar. O arquivo também fica com permissões 600. Guardar a chave fora do repositório, separada do arquivo e com uma cópia protegida recuperável. O CSV temporário contém dados pessoais: mantê-lo numa pasta privada e removê-lo depois de verificar a cópia cifrada. Não colocar dados reais, chaves ou relatórios nos commits nem nos artefactos públicos do CI.
+
+Para verificar uma cópia sem escrever na origem:
+
+```bash
+docker build -f backend/Dockerfile.vercel -t compasso-startup-test backend
+bash scripts/verify-backup-e2e.sh BACKUP.enc PRIVATE_KEY_FILE
+```
+
+O comando exige uma base E2E inexistente antes de começar. Prepara o esquema vazio no PostgreSQL descartável de `127.0.0.1:5433`, termina o processo da API e só então restaura os dados. Nenhum navegador, processo de e-mail ou API é iniciado contra os dados restaurados. A verificação compara a contagem e o SHA-256 canónico de todas as linhas das 14 tabelas e remove a instância descartável no fim. Reutiliza somente as credenciais sintéticas da base E2E. Este procedimento verifica os dados da aplicação e as migrações; não é uma cópia das configurações, chaves e restantes serviços da conta Supabase. O exportador recusa versões de esquema posteriores à 13 até ser atualizado explicitamente.
+
+## Percursos completos com conta de execução restrita
+
+```bash
+# Java 21, Node.js 24, pnpm e Docker; JAR e imagem previamente construídos.
+bash scripts/test-restricted-runtime.sh
+```
+
+O esquema é criado pela conta de migrações na base E2E vazia. Depois, o processo real da API usa um login separado, sem propriedade de tabelas, criação de objetos, BYPASSRLS ou privilégios administrativos. O papel de execução recebe apenas os quatro privilégios DML nas 13 tabelas necessárias. A asserção permanente `assert-runtime-privileges.sql` e os mesmos 29 percursos de navegador são executados com essa conta. O ambiente continua limitado a `127.0.0.1`, base `barberflow_e2e` em 5433 e contas `example.test`. A configuração normal de navegador mantém-se disponível; o perfil restrito reutiliza as suas asserções, sem skips, retries ou alterações de timeout.
+
+## Primeiro pedido durante o arranque
+
+`./mvnw -Dtest=ColdStartHealthIntegrationTests test`, na pasta `backend`, reproduz a janela entre a abertura da porta HTTP e a prontidão da aplicação, com PostgreSQL descartável e um latch controlado pelo teste. O primeiro GET de saúde tem de ficar pendente até concluir o arranque e depois responder 200/`UP`; o teste não repete esse pedido. Integra a bateria Java normal. `StartupTrafficFilterTest` também verifica que uma falha de arranque ou uma resposta de saúde realmente negativa continuam a produzir 503.
+
+No perfil Vercel, a espera termina no evento de prontidão do Spring. Uma espera de 30 segundos, uma interrupção ou uma falha de inicialização devolvem 503. Este limite não modifica o orçamento de seis segundos do teste de arranque da imagem nem os timeouts dos percursos de navegador. As falhas ficam nos relatórios Surefire e no artefacto `backend-test-reports` do CI.
